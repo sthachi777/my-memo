@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Myメモ">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#f3f3ec">
+<title>Myメモ</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<style>
+  :root {
+    --bg:#fbfbf7; --text:#1f2a44; --bar:#f3f3ec; --line:#dfe3ea; --grid:#e3e7ef;
+    --btn-bg:#ffffff; --btn-text:#222222; --btn-line:#d0d0d0;
+    --accent:#2f6fde; --accent-text:#ffffff; --danger:#d64545;
+    --font:-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font-family:var(--font); }
+  body { overscroll-behavior:none; }
+  .screen { position:fixed; inset:0; display:none; flex-direction:column; background:var(--bg); }
+  .screen.show { display:flex; }
+  .bar { display:flex; justify-content:space-between; align-items:center; gap:8px;
+         padding:10px 12px; padding-top:max(10px, env(safe-area-inset-top));
+         background:var(--bar); border-bottom:1px solid var(--line); }
+  .bar .r { display:flex; gap:8px; }
+  .bar h1 { font-size:1rem; margin:0; }
+  button { font-family:inherit; font-size:.95rem; padding:8px 14px; border-radius:999px;
+           background:var(--btn-bg); color:var(--btn-text); border:1px solid var(--btn-line); cursor:pointer; }
+  button.main { background:var(--accent); color:var(--accent-text); border-color:var(--accent); }
+  button.on { background:var(--text); color:#fff; border-color:var(--text); }
+  button:active { opacity:.7; }
+
+  /* メモの画面（罫線） */
+  #memoText { flex:1; width:100%; border:0; outline:0; resize:none; padding:12px 16px;
+              font-family:inherit; font-size:16px; line-height:29px; color:var(--text);
+              background:repeating-linear-gradient(180deg, transparent 0 28px, var(--grid) 28px 29px);
+              background-attachment:local; background-position:0 12px; }
+
+  /* 一覧の画面 */
+  #list { list-style:none; margin:0; padding:0; overflow-y:auto; flex:1; }
+  #list li { position:relative; border-bottom:1px solid var(--line); overflow:hidden; }
+  #list .del { position:absolute; top:0; right:0; bottom:0; width:88px; border:0; border-radius:0;
+               background:var(--danger); color:#fff; }
+  #list .item { position:relative; background:var(--bg); padding:14px 16px; touch-action:pan-y;
+                transition:transform .18s; display:flex; flex-direction:column; gap:2px; }
+  #list .item.dragging { transition:none; }
+  #list .t { font-size:1rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #list .d { font-size:.75rem; color:#6b7385; }
+  #list .mark { display:inline-block; margin-left:6px; font-size:.7rem; padding:1px 8px; border-radius:999px;
+                border:1px solid var(--text); vertical-align:2px; }
+  #empty { color:#6b7385; padding:24px 16px; }
+
+  /* 図の画面（方眼） */
+  #canvasWrap { flex:1; position:relative; overflow:hidden;
+    background:
+      repeating-linear-gradient(0deg, var(--grid) 0 1px, transparent 1px 20px),
+      repeating-linear-gradient(90deg, var(--grid) 0 1px, transparent 1px 20px), var(--bg); }
+  #canvas { position:absolute; inset:0; width:100%; height:100%; touch-action:none; user-select:none; -webkit-user-select:none; }
+  .tools { display:flex; justify-content:space-around; gap:4px; padding:10px 6px;
+           padding-bottom:max(12px, env(safe-area-inset-bottom)); background:var(--bar); border-top:1px solid var(--line); }
+  .tools button { font-size:.8rem; padding:8px 10px; }
+  #hint { position:absolute; left:0; right:0; top:8px; text-align:center; font-size:.8rem; color:#6b7385; pointer-events:none; }
+
+  /* 文字を入れる窓・お知らせ */
+  #editor { position:fixed; inset:0; background:#0006; display:none; align-items:flex-start; justify-content:center; padding-top:20vh; z-index:10; }
+  #editor.show { display:flex; }
+  #editor .box { background:#fff; border-radius:16px; padding:16px; width:min(320px, 90vw); display:flex; flex-direction:column; gap:12px; }
+  #editor input { font-size:16px; padding:10px 12px; border:1px solid var(--btn-line); border-radius:10px; font-family:inherit; }
+  #editor .r { display:flex; justify-content:flex-end; gap:8px; }
+  #toast { position:fixed; left:50%; bottom:90px; transform:translateX(-50%); background:var(--text); color:#fff;
+           padding:10px 16px; border-radius:999px; font-size:.85rem; display:none; z-index:20; max-width:90vw; }
+  #toast.show { display:block; }
+</style>
+</head>
+<body>
+
+<!-- メモの画面（開いたときに見える） -->
+<section id="memoScreen" class="screen show">
+  <div class="bar">
+    <button id="toList">一覧</button>
+    <div class="r"><button id="toDiagram">図</button><button id="sendBtn" class="main">Claude に送る</button></div>
+  </div>
+  <textarea id="memoText" placeholder="ここに書く" autofocus></textarea>
+</section>
+
+<!-- 一覧の画面 -->
+<section id="listScreen" class="screen">
+  <div class="bar"><h1>一覧</h1><button id="newMemo">新しいメモ</button></div>
+  <ul id="list"></ul>
+  <p id="empty">まだメモはありません</p>
+</section>
+
+<!-- 図の画面 -->
+<section id="diagramScreen" class="screen">
+  <div class="bar"><button id="backToMemo">戻る</button><button id="sendBtn2" class="main">Claude に送る</button></div>
+  <div id="canvasWrap"><svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg><div id="hint"></div></div>
+  <div class="tools">
+    <button id="addBox">四角を置く</button><button id="linkMode">つなぐ</button><button id="addArrow">矢印を置く</button>
+    <button id="undo">戻す</button><button id="remove">消す</button>
+  </div>
+</section>
+
+<div id="editor"><div class="box">
+  <input id="editorInput" type="text" placeholder="四角の中の文字">
+  <div class="r"><button id="editorCancel">やめる</button><button id="editorOk" class="main">OK</button></div>
+</div></div>
+<div id="toast"></div>
+
+<script>
+"use strict";
+// ---------- 保存（iPhone の中だけ。外には送らない） ----------
+var KEY = "flowmemo.v1";
+function loadAll() {
+  try { var d = JSON.parse(localStorage.getItem(KEY)); if (d && Array.isArray(d.memos)) return d; } catch (e) {}
+  return { memos: [] };
+}
+var store = loadAll();
+function saveAll() {
+  try { localStorage.setItem(KEY, JSON.stringify(store)); }
+  catch (e) { toast("保存できませんでした（空き容量を確かめてください）"); }
+}
+function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+function hasDiagram(m) { return !!(m.diagram && (m.diagram.boxes.length || m.diagram.arrows.length)); }
+function isEmpty(m) { return !m.text.trim() && !hasDiagram(m); }
+
+var current = null; // いま開いているメモ
+function makeMemo() { var t = Date.now(); return { id:newId(), text:"", created:t, updated:t, diagram:null }; }
+// メモを保存する。空のメモは残さない
+function persist(m) {
+  var i = store.memos.findIndex(function (x) { return x.id === m.id; });
+  if (isEmpty(m)) { if (i >= 0) store.memos.splice(i, 1); }
+  else if (i < 0) store.memos.push(m);
+  saveAll();
+}
+
+// ---------- 画面の切り替え ----------
+var $ = function (id) { return document.getElementById(id); };
+function show(id) {
+  ["memoScreen","listScreen","diagramScreen"].forEach(function (s) { $(s).classList.toggle("show", s === id); });
+}
+function openMemo(m) {
+  current = m; $("memoText").value = m.text; updateDiagramButton(); show("memoScreen"); prepareImage();
+}
+function startNewMemo() { openMemo(makeMemo()); $("memoText").focus(); }
+function updateDiagramButton() { $("toDiagram").textContent = current && hasDiagram(current) ? "図 ●" : "図"; }
+
+$("memoText").addEventListener("input", function () {
+  current.text = this.value; current.updated = Date.now(); persist(current);
+});
+$("toList").onclick = function () { renderList(); show("listScreen"); };
+$("newMemo").onclick = startNewMemo;
+$("toDiagram").onclick = function () { openDiagram(); };
+$("backToMemo").onclick = function () { closeDiagram(); openMemo(current); };
+$("sendBtn").onclick = sendToClaude;
+$("sendBtn2").onclick = function () { closeDiagram(); sendToClaude(); };
+
+// ---------- 一覧（左にずらすと「削除」が出る） ----------
+function fmt(t) { var d = new Date(t); return (d.getMonth()+1) + "/" + d.getDate() + " " + d.getHours() + ":" + String(d.getMinutes()).padStart(2,"0"); }
+function renderList() {
+  var ul = $("list"); ul.textContent = "";
+  var memos = store.memos.slice().sort(function (a, b) { return b.updated - a.updated; });
+  $("empty").style.display = memos.length ? "none" : "block";
+  memos.forEach(function (m) {
+    var li = document.createElement("li");
+    var del = document.createElement("button"); del.className = "del"; del.textContent = "削除";
+    del.onclick = function () {
+      store.memos = store.memos.filter(function (x) { return x.id !== m.id; }); saveAll();
+      if (current && current.id === m.id) current = makeMemo();
+      renderList(); toast("消しました");
+    };
+    var item = document.createElement("div"); item.className = "item"; item.dataset.id = m.id;
+    var t = document.createElement("div"); t.className = "t";
+    t.textContent = m.text.trim().split("\n")[0] || "（図だけのメモ）";
+    if (hasDiagram(m)) { var mk = document.createElement("span"); mk.className = "mark"; mk.textContent = "図"; t.appendChild(mk); }
+    var d = document.createElement("div"); d.className = "d"; d.textContent = fmt(m.updated);
+    item.appendChild(t); item.appendChild(d);
+    li.appendChild(del); li.appendChild(item); ul.appendChild(li);
+    attachSwipe(item, m);
+  });
+}
+function attachSwipe(item, m) {
+  var sx = 0, sy = 0, base = 0, dx = 0, down = false, moved = false;
+  item.addEventListener("pointerdown", function (e) {
+    down = true; moved = false; sx = e.clientX; sy = e.clientY; dx = 0;
+    base = item.classList.contains("open") ? -88 : 0; item.classList.add("dragging");
+  });
+  item.addEventListener("pointermove", function (e) {
+    if (!down) return;
+    var mx = e.clientX - sx;
+    if (!moved && Math.abs(mx) > 6 && Math.abs(mx) > Math.abs(e.clientY - sy)) { moved = true; try { item.setPointerCapture(e.pointerId); } catch (er) {} }
+    if (moved) { dx = mx; item.style.transform = "translateX(" + Math.max(-120, Math.min(0, base + dx)) + "px)"; }
+  });
+  function end() {
+    if (!down) return; down = false; item.classList.remove("dragging");
+    if (!moved) {
+      if (item.classList.contains("open")) { item.classList.remove("open"); item.style.transform = ""; }
+      else openMemo(m);
+      return;
+    }
+    var pos = base + dx;
+    if (pos < -44) { item.classList.add("open"); item.style.transform = "translateX(-88px)"; }
+    else { item.classList.remove("open"); item.style.transform = ""; }
+  }
+  item.addEventListener("pointerup", end);
+  item.addEventListener("pointercancel", end);
+}
+
+// ---------- 図 ----------
+var NS = "http://www.w3.org/2000/svg";
+var BOX_H = 40;
+var dg = null;           // いま描いている図
+var undoStack = [];      // 戻す用
+var sel = null;          // 選んでいるもの {type, id}
+var linkMode = false, linkFrom = null;
+
+function boxW(b) { return Math.max(64, Math.min(220, measure(b.text) + 28)); }
+var mctx = document.createElement("canvas").getContext("2d");
+function measure(s) { mctx.font = "15px " + getComputedStyle(document.body).fontFamily; return mctx.measureText(s).width; }
+function el(name, attrs, parent) {
+  var e = document.createElementNS(NS, name);
+  for (var k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e); return e;
+}
+function findBox(id) { return dg.boxes.find(function (b) { return b.id === id; }); }
+// 四角のふちで止まる線の端
+function edgePoint(b, tx, ty) {
+  var hw = boxW(b) / 2, hh = BOX_H / 2, dx = tx - b.x, dy = ty - b.y;
+  if (!dx && !dy) return { x:b.x, y:b.y };
+  var t = Math.min(dx ? hw / Math.abs(dx) : Infinity, dy ? hh / Math.abs(dy) : Infinity);
+  return { x:b.x + dx * t, y:b.y + dy * t };
+}
+// 図を SVG に描く（画面用と、Claude に送る画像用の両方で使う）
+function drawDiagram(svg, d, opts) {
+  opts = opts || {};
+  svg.textContent = "";
+  var defs = el("defs", {}, svg);
+  var mk = el("marker", { id:"ah", viewBox:"0 0 10 10", refX:"9", refY:"5", markerWidth:"8", markerHeight:"8", orient:"auto-start-reverse" }, defs);
+  el("path", { d:"M0,0 L10,5 L0,10 z", fill:"#1f2a44" }, mk);
+  var mkSel = el("marker", { id:"ahSel", viewBox:"0 0 10 10", refX:"9", refY:"5", markerWidth:"8", markerHeight:"8", orient:"auto-start-reverse" }, defs);
+  el("path", { d:"M0,0 L10,5 L0,10 z", fill:"#2f6fde" }, mkSel);
+  var font = getComputedStyle(document.body).fontFamily;
+  d.links.forEach(function (l) {
+    var a = d.boxes.find(function (b) { return b.id === l.from; }), b = d.boxes.find(function (x) { return x.id === l.to; });
+    if (!a || !b) return;
+    var p = edgePoint(a, b.x, b.y), q = edgePoint(b, a.x, a.y);
+    var on = opts.sel && opts.sel.type === "link" && opts.sel.id === l.id;
+    el("line", { x1:p.x, y1:p.y, x2:q.x, y2:q.y, stroke: on ? "#2f6fde" : "#1f2a44", "stroke-width":2, "marker-end": on ? "url(#ahSel)" : "url(#ah)" }, svg);
+    if (!opts.forImage) el("line", { x1:p.x, y1:p.y, x2:q.x, y2:q.y, stroke:"transparent", "stroke-width":18, "data-type":"link", "data-id":l.id }, svg);
+  });
+  d.arrows.forEach(function (r) {
+    var on = opts.sel && opts.sel.type === "arrow" && opts.sel.id === r.id;
+    el("line", { x1:r.x1, y1:r.y1, x2:r.x2, y2:r.y2, stroke: on ? "#2f6fde" : "#1f2a44", "stroke-width":2, "stroke-dasharray":"6 4", "marker-end": on ? "url(#ahSel)" : "url(#ah)" }, svg);
+    if (opts.forImage) return;
+    el("line", { x1:r.x1, y1:r.y1, x2:r.x2, y2:r.y2, stroke:"transparent", "stroke-width":20, "data-type":"arrow", "data-id":r.id }, svg);
+    if (on) {
+      el("circle", { cx:r.x1, cy:r.y1, r:12, fill:"#fff", stroke:"#2f6fde", "stroke-width":2, "data-type":"handle", "data-id":r.id, "data-end":"1" }, svg);
+      el("circle", { cx:r.x2, cy:r.y2, r:12, fill:"#fff", stroke:"#2f6fde", "stroke-width":2, "data-type":"handle", "data-id":r.id, "data-end":"2" }, svg);
+    }
+  });
+  d.boxes.forEach(function (b) {
+    var w = boxW(b), on = opts.sel && opts.sel.type === "box" && opts.sel.id === b.id;
+    var pending = opts.linkFrom === b.id;
+    var g = el("g", { "data-type":"box", "data-id":b.id }, svg);
+    el("rect", { x:b.x - w/2, y:b.y - BOX_H/2, width:w, height:BOX_H, rx:14, fill: pending ? "#e8f0ff" : "#ffffff",
+                 stroke: on || pending ? "#2f6fde" : "#1f2a44", "stroke-width": on || pending ? 3 : 2, "data-type":"box", "data-id":b.id }, g);
+    var t = el("text", { x:b.x, y:b.y + 5, "text-anchor":"middle", "font-size":15, "font-family":font, fill:"#1f2a44", "data-type":"box", "data-id":b.id }, g);
+    t.textContent = b.text;
+  });
+}
+function render() { drawDiagram($("canvas"), dg, { sel:sel, linkFrom:linkFrom }); }
+function snapshot() { undoStack.push(JSON.stringify(dg)); if (undoStack.length > 50) undoStack.shift(); }
+var imgTimer = null;
+function changed() {
+  current.diagram = dg; current.updated = Date.now(); persist(current); render();
+  clearTimeout(imgTimer); imgTimer = setTimeout(prepareImage, 300);
+}
+function hint(s) { $("hint").textContent = s || ""; }
+
+function openDiagram() {
+  dg = current.diagram ? JSON.parse(JSON.stringify(current.diagram)) : { boxes:[], links:[], arrows:[] };
+  undoStack = []; sel = null; setLinkMode(false); show("diagramScreen"); render();
+}
+function closeDiagram() { setLinkMode(false); sel = null; }
+function canvasSize() { var r = $("canvas").getBoundingClientRect(); return { w:r.width, h:r.height }; }
+function setLinkMode(on) {
+  linkMode = on; linkFrom = null; $("linkMode").classList.toggle("on", on);
+  hint(on ? "つなぐ四角を2つ、順に押してください" : "");
+  if (dg) render();
+}
+
+$("addBox").onclick = function () {
+  setLinkMode(false);
+  var s = canvasSize(), n = dg.boxes.length;
+  var b = { id:newId(), x:Math.round(s.w / 2 + ((n % 3) - 1) * 20), y:Math.round(50 + (n % 7) * 64), text:"四角" };
+  askText("", function (txt) {
+    snapshot(); b.text = txt || "四角"; dg.boxes.push(b); sel = { type:"box", id:b.id }; changed();
+  });
+};
+$("addArrow").onclick = function () {
+  setLinkMode(false); snapshot();
+  var s = canvasSize(), r = { id:newId(), x1:Math.round(s.w/2 - 50), y1:Math.round(s.h/2), x2:Math.round(s.w/2 + 50), y2:Math.round(s.h/2) };
+  dg.arrows.push(r); sel = { type:"arrow", id:r.id }; changed();
+  hint("矢印を動かすか、両はしの丸を動かして向きと長さを変えられます");
+};
+$("linkMode").onclick = function () { sel = null; setLinkMode(!linkMode); };
+$("undo").onclick = function () {
+  if (!undoStack.length) { toast("これ以上戻せません"); return; }
+  dg = JSON.parse(undoStack.pop()); sel = null; changed();
+};
+$("remove").onclick = function () {
+  if (!sel) { toast("消すものを押して選んでから、「消す」を押してください"); return; }
+  snapshot();
+  if (sel.type === "box") {
+    dg.boxes = dg.boxes.filter(function (b) { return b.id !== sel.id; });
+    dg.links = dg.links.filter(function (l) { return l.from !== sel.id && l.to !== sel.id; });
+  } else if (sel.type === "link") dg.links = dg.links.filter(function (l) { return l.id !== sel.id; });
+  else if (sel.type === "arrow") dg.arrows = dg.arrows.filter(function (r) { return r.id !== sel.id; });
+  sel = null; changed();
+};
+
+// 指の動き（押す・動かす）
+var drag = null;
+function pt(e) { var r = $("canvas").getBoundingClientRect(); return { x:e.clientX - r.left, y:e.clientY - r.top }; }
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+$("canvas").addEventListener("pointerdown", function (e) {
+  var t = e.target, type = t.getAttribute("data-type"), id = t.getAttribute("data-id"), p = pt(e);
+  drag = { type:type, id:id, end:t.getAttribute("data-end"), sx:p.x, sy:p.y, moved:false, snap:JSON.stringify(dg) };
+  try { $("canvas").setPointerCapture(e.pointerId); } catch (er) {}
+  e.preventDefault();
+});
+$("canvas").addEventListener("pointermove", function (e) {
+  if (!drag || !drag.type || linkMode) return;
+  var p = pt(e), dx = p.x - drag.sx, dy = p.y - drag.sy, s = canvasSize();
+  if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+  if (!drag.moved) { drag.moved = true; undoStack.push(drag.snap); }
+  if (drag.type === "box") {
+    var b = findBox(drag.id); b.x = clamp(b.x + dx, 10, s.w - 10); b.y = clamp(b.y + dy, 10, s.h - 10); sel = { type:"box", id:b.id };
+  } else if (drag.type === "arrow") {
+    var r = dg.arrows.find(function (a) { return a.id === drag.id; });
+    r.x1 += dx; r.y1 += dy; r.x2 += dx; r.y2 += dy; sel = { type:"arrow", id:r.id };
+  } else if (drag.type === "handle") {
+    var h = dg.arrows.find(function (a) { return a.id === drag.id; });
+    if (drag.end === "1") { h.x1 = clamp(h.x1 + dx, 0, s.w); h.y1 = clamp(h.y1 + dy, 0, s.h); }
+    else { h.x2 = clamp(h.x2 + dx, 0, s.w); h.y2 = clamp(h.y2 + dy, 0, s.h); }
+  } else return;
+  drag.sx = p.x; drag.sy = p.y; render();
+});
+function pointerEnd() {
+  if (!drag) return;
+  var d = drag; drag = null;
+  if (d.moved) { changed(); return; }
+  // 押しただけ（動かしていない）
+  if (linkMode) {
+    if (d.type !== "box") { setLinkMode(false); return; }
+    if (!linkFrom) { linkFrom = d.id; hint("つなぐ先の四角を押してください"); render(); return; }
+    if (linkFrom !== d.id) {
+      var from = linkFrom, to = d.id;
+      var dup = dg.links.some(function (l) { return l.from === from && l.to === to; });
+      if (!dup) { snapshot(); dg.links.push({ id:newId(), from:from, to:to }); }
+      setLinkMode(false); changed();
+    }
+    return;
+  }
+  if (d.type === "box") {
+    if (sel && sel.type === "box" && sel.id === d.id) {
+      var b = findBox(d.id);
+      askText(b.text, function (txt) { if (txt && txt !== b.text) { snapshot(); b.text = txt; changed(); } });
+    } else { sel = { type:"box", id:d.id }; hint("もう一度押すと文字を直せます"); render(); }
+  } else if (d.type === "link" || d.type === "arrow" || d.type === "handle") {
+    sel = { type: d.type === "handle" ? "arrow" : d.type, id:d.id }; hint(""); render();
+  } else { sel = null; hint(""); render(); }
+}
+$("canvas").addEventListener("pointerup", pointerEnd);
+$("canvas").addEventListener("pointercancel", pointerEnd);
+
+// 文字を入れる窓
+var editorDone = null;
+function askText(value, done) {
+  editorDone = done; $("editorInput").value = value; $("editor").classList.add("show");
+  setTimeout(function () { $("editorInput").focus(); $("editorInput").select(); }, 30);
+}
+function closeEditor(ok) {
+  $("editor").classList.remove("show");
+  var f = editorDone; editorDone = null;
+  if (ok && f) f($("editorInput").value.trim());
+}
+$("editorOk").onclick = function () { closeEditor(true); };
+$("editorCancel").onclick = function () { closeEditor(false); };
+$("editorInput").addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.isComposing) closeEditor(true); });
+
+// ---------- Claude に送る ----------
+function diagramText(d) {
+  var name = function (id) { var b = d.boxes.find(function (x) { return x.id === id; }); return b ? b.text : "?"; };
+  var lines = d.links.map(function (l) { return name(l.from) + " → " + name(l.to); });
+  var used = {}; d.links.forEach(function (l) { used[l.from] = used[l.to] = 1; });
+  d.boxes.forEach(function (b) { if (!used[b.id]) lines.push("・" + b.text); });
+  return lines.join("\n");
+}
+function buildText(m) {
+  var parts = [];
+  if (m.text.trim()) parts.push(m.text.trim());
+  if (hasDiagram(m)) {
+    var t = diagramText(m.diagram);
+    parts.push("【図】" + (t ? "\n" + t : "") + (m.diagram.arrows.length ? "\n（自由な矢印は画像を見てください）" : ""));
+  }
+  return parts.join("\n\n");
+}
+// 図を PNG 画像にする（送るボタンを押したときにすぐ渡せるよう、先に作っておく）
+var readyImage = null;
+function prepareImage() {
+  readyImage = null;
+  var m = current; if (!m || !hasDiagram(m)) return;
+  diagramPng(m.diagram).then(function (f) { if (current === m) readyImage = f; }).catch(function (e) { console.warn("画像を作れませんでした", e); });
+}
+function diagramPng(d) {
+  var xs = [], ys = [];
+  d.boxes.forEach(function (b) { var w = boxW(b) / 2; xs.push(b.x - w, b.x + w); ys.push(b.y - BOX_H/2, b.y + BOX_H/2); });
+  d.arrows.forEach(function (r) { xs.push(r.x1, r.x2); ys.push(r.y1, r.y2); });
+  var pad = 24, minX = Math.min.apply(null, xs) - pad, minY = Math.min.apply(null, ys) - pad;
+  var w = Math.ceil(Math.max.apply(null, xs) + pad - minX), h = Math.ceil(Math.max.apply(null, ys) + pad - minY);
+  var svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("xmlns", NS); svg.setAttribute("width", w); svg.setAttribute("height", h);
+  svg.setAttribute("viewBox", minX + " " + minY + " " + w + " " + h);
+  drawDiagram(svg, d, { forImage:true });
+  var src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(svg));
+  return new Promise(function (resolve, reject) {
+    var img = new Image();
+    img.onload = function () {
+      var scale = 2, c = document.createElement("canvas"); c.width = w * scale; c.height = h * scale;
+      var x = c.getContext("2d"); x.scale(scale, scale);
+      x.fillStyle = "#fbfbf7"; x.fillRect(0, 0, w, h);
+      x.strokeStyle = "#e3e7ef"; x.lineWidth = 1;
+      for (var i = 0; i <= w; i += 20) { x.beginPath(); x.moveTo(i + .5, 0); x.lineTo(i + .5, h); x.stroke(); }
+      for (var j = 0; j <= h; j += 20) { x.beginPath(); x.moveTo(0, j + .5); x.lineTo(w, j + .5); x.stroke(); }
+      x.drawImage(img, 0, 0, w, h);
+      c.toBlob(function (b) { b ? resolve(new File([b], "flow.png", { type:"image/png" })) : reject(new Error("toBlob")); }, "image/png");
+    };
+    img.onerror = function () { reject(new Error("img")); };
+    img.src = src;
+  });
+}
+function sendToClaude() {
+  var m = current;
+  if (isEmpty(m)) { openMemo(m); toast("送るものがありません"); return; }
+  var text = buildText(m);
+  var data = { text:text };
+  if (readyImage && navigator.canShare && navigator.canShare({ files:[readyImage] })) data.files = [readyImage];
+  if (navigator.share) {
+    navigator.share(data).catch(function (e) { if (e.name !== "AbortError") { console.warn(e); copyText(text); } });
+  } else copyText(text);
+  if (document.querySelector(".screen.show").id !== "memoScreen") openMemo(m);
+}
+function copyText(text) {
+  if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { toast("文字をコピーしました。Claude アプリに貼り付けてください"); }, function () { toast("送れませんでした"); });
+  else toast("送れませんでした");
+}
+
+// ---------- お知らせ ----------
+var toastTimer = null;
+function toast(s) { var t = $("toast"); t.textContent = s; t.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.remove("show"); }, 2500); }
+
+// ---------- はじめ: 新しい白紙のメモ ----------
+startNewMemo();
+window.addEventListener("pageshow", function (e) { if (e.persisted && isEmpty(current)) $("memoText").focus(); });
+
+// 電波がなくても開けるように
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").catch(function (err) { console.warn("sw.js を登録できませんでした", err); });
+}
+</script>
+</body>
+</html>
