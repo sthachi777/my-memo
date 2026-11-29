@@ -27,7 +27,8 @@
   .bar { display:flex; justify-content:space-between; align-items:center; gap:8px;
          padding:10px 12px; padding-top:max(10px, env(safe-area-inset-top));
          background:var(--bar); border-bottom:1px solid var(--line); }
-  .bar .r { display:flex; gap:8px; }
+  .bar .r { display:flex; gap:6px; }
+  #memoScreen .bar button { padding:8px 11px; }
   .bar h1 { font-size:1rem; margin:0; }
   button { font-family:inherit; font-size:.95rem; padding:8px 14px; border-radius:999px;
            background:var(--btn-bg); color:var(--btn-text); border:1px solid var(--btn-line); cursor:pointer; }
@@ -64,6 +65,8 @@
   .tools { display:flex; justify-content:space-around; gap:4px; padding:10px 6px;
            padding-bottom:max(12px, env(safe-area-inset-bottom)); background:var(--bar); border-top:1px solid var(--line); }
   .tools button { font-size:.8rem; padding:8px 10px; }
+  #handWrap { flex:1; position:relative; overflow:hidden; background:var(--bg); }
+  #handCanvas { position:absolute; inset:0; width:100%; height:100%; touch-action:none; user-select:none; -webkit-user-select:none; }
   #hint { position:absolute; left:0; right:0; top:8px; text-align:center; font-size:.8rem; color:#6b7385; pointer-events:none; }
 
   /* 文字を入れる窓・お知らせ */
@@ -83,7 +86,7 @@
 <section id="memoScreen" class="screen show">
   <div class="bar">
     <button id="toList">一覧</button>
-    <div class="r"><button id="toDiagram">図</button><button id="sendBtn" class="main">Claude に送る</button></div>
+    <div class="r"><button id="toDiagram">図</button><button id="toHand">手書</button><button id="saveNew">保存新規</button><button id="sendBtn" class="main">共有</button></div>
   </div>
   <textarea id="memoText" placeholder="ここに書く" autofocus></textarea>
 </section>
@@ -97,11 +100,21 @@
 
 <!-- 図の画面 -->
 <section id="diagramScreen" class="screen">
-  <div class="bar"><button id="backToMemo">戻る</button><button id="sendBtn2" class="main">Claude に送る</button></div>
+  <div class="bar"><button id="backToMemo">戻る</button><button id="sendBtn2" class="main">共有</button></div>
   <div id="canvasWrap"><svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg><div id="hint"></div></div>
   <div class="tools">
     <button id="addBox">四角を置く</button><button id="linkMode">つなぐ</button><button id="addArrow">矢印を置く</button>
     <button id="undo">戻す</button><button id="remove">消す</button>
+  </div>
+</section>
+
+<!-- 手書きの画面（メモの中の「手書」ボタンから開く。そのメモに付く手書きページ） -->
+<section id="handScreen" class="screen">
+  <div class="bar"><button id="handBack">戻る</button><button id="sendBtn3" class="main">共有</button></div>
+  <div id="handWrap"><svg id="handCanvas" xmlns="http://www.w3.org/2000/svg"></svg></div>
+  <div class="tools">
+    <button id="penMode" class="on">ペン</button><button id="eraserMode">消しゴム</button>
+    <button id="handUndo">戻す</button><button id="handClear">全部消す</button>
   </div>
 </section>
 
@@ -126,10 +139,11 @@ function saveAll() {
 }
 function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 function hasDiagram(m) { return !!(m.diagram && (m.diagram.boxes.length || m.diagram.arrows.length)); }
-function isEmpty(m) { return !m.text.trim() && !hasDiagram(m); }
+function hasHand(m) { return !!(m.hand && m.hand.strokes.length); }
+function isEmpty(m) { return !m.text.trim() && !hasDiagram(m) && !hasHand(m); }
 
 var current = null; // いま開いているメモ
-function makeMemo() { var t = Date.now(); return { id:newId(), text:"", created:t, updated:t, diagram:null }; }
+function makeMemo() { var t = Date.now(); return { id:newId(), text:"", created:t, updated:t, diagram:null, hand:null }; }
 // メモを保存する。空のメモは残さない
 function persist(m) {
   var i = store.memos.findIndex(function (x) { return x.id === m.id; });
@@ -141,13 +155,16 @@ function persist(m) {
 // ---------- 画面の切り替え ----------
 var $ = function (id) { return document.getElementById(id); };
 function show(id) {
-  ["memoScreen","listScreen","diagramScreen"].forEach(function (s) { $(s).classList.toggle("show", s === id); });
+  ["memoScreen","listScreen","diagramScreen","handScreen"].forEach(function (s) { $(s).classList.toggle("show", s === id); });
 }
 function openMemo(m) {
   current = m; $("memoText").value = m.text; updateDiagramButton(); show("memoScreen"); prepareImage();
 }
 function startNewMemo() { openMemo(makeMemo()); $("memoText").focus(); }
-function updateDiagramButton() { $("toDiagram").textContent = current && hasDiagram(current) ? "図 ●" : "図"; }
+function updateDiagramButton() {
+  $("toDiagram").textContent = current && hasDiagram(current) ? "図 ●" : "図";
+  $("toHand").textContent = current && hasHand(current) ? "手書 ●" : "手書";
+}
 
 $("memoText").addEventListener("input", function () {
   current.text = this.value; current.updated = Date.now(); persist(current);
@@ -156,8 +173,17 @@ $("toList").onclick = function () { renderList(); show("listScreen"); };
 $("newMemo").onclick = startNewMemo;
 $("toDiagram").onclick = function () { openDiagram(); };
 $("backToMemo").onclick = function () { closeDiagram(); openMemo(current); };
-$("sendBtn").onclick = sendToClaude;
-$("sendBtn2").onclick = function () { closeDiagram(); sendToClaude(); };
+$("toHand").onclick = function () { openHand(); };
+$("handBack").onclick = function () { openMemo(current); };
+$("sendBtn").onclick = shareMemo;
+$("sendBtn2").onclick = function () { closeDiagram(); shareMemo(); };
+$("sendBtn3").onclick = shareMemo;
+// 保存して新しいメモ（書いたものは自動で保存済み。ここでは確実に保存してから白紙にする）
+$("saveNew").onclick = function () {
+  if (isEmpty(current)) { toast("まだ何も書いていません"); $("memoText").focus(); return; }
+  current.updated = Date.now(); persist(current);
+  startNewMemo(); toast("保存しました。新しいメモです");
+};
 
 // ---------- 一覧（左にずらすと「削除」が出る） ----------
 function fmt(t) { var d = new Date(t); return (d.getMonth()+1) + "/" + d.getDate() + " " + d.getHours() + ":" + String(d.getMinutes()).padStart(2,"0"); }
@@ -175,8 +201,11 @@ function renderList() {
     };
     var item = document.createElement("div"); item.className = "item"; item.dataset.id = m.id;
     var t = document.createElement("div"); t.className = "t";
-    t.textContent = m.text.trim().split("\n")[0] || "（図だけのメモ）";
-    if (hasDiagram(m)) { var mk = document.createElement("span"); mk.className = "mark"; mk.textContent = "図"; t.appendChild(mk); }
+    t.textContent = m.text.trim().split("\n")[0] || (hasDiagram(m) && !hasHand(m) ? "（図だけのメモ）" : !hasDiagram(m) ? "（手書きだけのメモ）" : "（図と手書きのメモ）");
+    [["図", hasDiagram(m)], ["手書", hasHand(m)]].forEach(function (x) {
+      if (!x[1]) return;
+      var mk = document.createElement("span"); mk.className = "mark"; mk.textContent = x[0]; t.appendChild(mk);
+    });
     var d = document.createElement("div"); d.className = "d"; d.textContent = fmt(m.updated);
     item.appendChild(t); item.appendChild(d);
     li.appendChild(del); li.appendChild(item); ul.appendChild(li);
@@ -234,7 +263,7 @@ function edgePoint(b, tx, ty) {
   var t = Math.min(dx ? hw / Math.abs(dx) : Infinity, dy ? hh / Math.abs(dy) : Infinity);
   return { x:b.x + dx * t, y:b.y + dy * t };
 }
-// 図を SVG に描く（画面用と、Claude に送る画像用の両方で使う）
+// 図を SVG に描く（画面用と、共有する画像用の両方で使う）
 function drawDiagram(svg, d, opts) {
   opts = opts || {};
   svg.textContent = "";
@@ -378,6 +407,77 @@ function pointerEnd() {
 $("canvas").addEventListener("pointerup", pointerEnd);
 $("canvas").addEventListener("pointercancel", pointerEnd);
 
+// ---------- 手書き ----------
+var hand = null, handUndo = [], handTool = "pen", stroke = null, erasing = null;
+var PEN = { color:"#1f2a44", width:3 };
+function strokePath(pts) {
+  var d = "M" + pts[0] + " " + pts[1];
+  for (var i = 2; i < pts.length; i += 2) d += " L" + pts[i] + " " + pts[i + 1];
+  if (pts.length === 2) d += " L" + pts[0] + " " + pts[1];   // 点だけでも見えるように
+  return d;
+}
+function addStrokeEl(svg, pts) {
+  return el("path", { d:strokePath(pts), fill:"none", stroke:PEN.color, "stroke-width":PEN.width, "stroke-linecap":"round", "stroke-linejoin":"round" }, svg);
+}
+function renderHand() { var svg = $("handCanvas"); svg.textContent = ""; hand.strokes.forEach(function (s) { addStrokeEl(svg, s); }); }
+function handChanged() {
+  current.hand = hand.strokes.length ? hand : null; current.updated = Date.now(); persist(current); renderHand();
+  clearTimeout(imgTimer); imgTimer = setTimeout(prepareImage, 300);
+}
+function setHandTool(t) { handTool = t; $("penMode").classList.toggle("on", t === "pen"); $("eraserMode").classList.toggle("on", t === "eraser"); }
+function openHand() {
+  hand = current.hand ? JSON.parse(JSON.stringify(current.hand)) : { strokes:[] };
+  handUndo = []; setHandTool("pen"); show("handScreen"); renderHand();
+}
+function handPt(e) { var r = $("handCanvas").getBoundingClientRect(); return [Math.round((e.clientX - r.left) * 10) / 10, Math.round((e.clientY - r.top) * 10) / 10]; }
+// 指の近くを通る線を消す
+function eraseAt(p) {
+  var R2 = 14 * 14, before = hand.strokes.length;
+  hand.strokes = hand.strokes.filter(function (s) {
+    for (var i = 0; i < s.length; i += 2) { var dx = s[i] - p[0], dy = s[i + 1] - p[1]; if (dx * dx + dy * dy < R2) return false; }
+    return true;
+  });
+  return hand.strokes.length !== before;
+}
+$("handCanvas").addEventListener("pointerdown", function (e) {
+  e.preventDefault();
+  try { $("handCanvas").setPointerCapture(e.pointerId); } catch (er) {}
+  var p = handPt(e);
+  if (handTool === "pen") { stroke = { pts:p.slice(), el:addStrokeEl($("handCanvas"), p) }; }
+  else { erasing = { snap:JSON.stringify(hand), hit:false }; if (eraseAt(p)) { erasing.hit = true; renderHand(); } }
+});
+$("handCanvas").addEventListener("pointermove", function (e) {
+  if (stroke) {
+    var evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e]; if (!evs.length) evs = [e];
+    evs.forEach(function (ev) {
+      var p = handPt(ev), n = stroke.pts.length;
+      if (Math.abs(p[0] - stroke.pts[n - 2]) + Math.abs(p[1] - stroke.pts[n - 1]) >= 1.5) stroke.pts.push(p[0], p[1]);
+    });
+    stroke.el.setAttribute("d", strokePath(stroke.pts));
+  } else if (erasing) { if (eraseAt(handPt(e))) { erasing.hit = true; renderHand(); } }
+});
+function handEnd() {
+  if (stroke) {
+    handUndo.push(JSON.stringify(hand)); hand.strokes.push(stroke.pts); stroke = null; handChanged();
+  } else if (erasing) {
+    if (erasing.hit) { handUndo.push(erasing.snap); handChanged(); }
+    erasing = null;
+  }
+}
+$("handCanvas").addEventListener("pointerup", handEnd);
+$("handCanvas").addEventListener("pointercancel", handEnd);
+$("penMode").onclick = function () { setHandTool("pen"); };
+$("eraserMode").onclick = function () { setHandTool("eraser"); };
+$("handUndo").onclick = function () {
+  if (!handUndo.length) { toast("これ以上戻せません"); return; }
+  hand = JSON.parse(handUndo.pop()); handChanged();
+};
+$("handClear").onclick = function () {
+  if (!hand.strokes.length) return;
+  handUndo.push(JSON.stringify(hand)); hand.strokes = []; handChanged();
+  toast("全部消しました（「戻す」で元に戻せます）");
+};
+
 // 文字を入れる窓
 var editorDone = null;
 function askText(value, done) {
@@ -393,7 +493,7 @@ $("editorOk").onclick = function () { closeEditor(true); };
 $("editorCancel").onclick = function () { closeEditor(false); };
 $("editorInput").addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.isComposing) closeEditor(true); });
 
-// ---------- Claude に送る ----------
+// ---------- 共有（Claude アプリなどに送る） ----------
 function diagramText(d) {
   var name = function (id) { var b = d.boxes.find(function (x) { return x.id === id; }); return b ? b.text : "?"; };
   var lines = d.links.map(function (l) { return name(l.from) + " → " + name(l.to); });
@@ -408,14 +508,38 @@ function buildText(m) {
     var t = diagramText(m.diagram);
     parts.push("【図】" + (t ? "\n" + t : "") + (m.diagram.arrows.length ? "\n（自由な矢印は画像を見てください）" : ""));
   }
+  if (hasHand(m)) parts.push("【手書き】画像を見てください");
   return parts.join("\n\n");
 }
-// 図を PNG 画像にする（送るボタンを押したときにすぐ渡せるよう、先に作っておく）
-var readyImage = null;
+// 図と手書きを PNG 画像にする（共有ボタンを押したときにすぐ渡せるよう、先に作っておく）
+var readyImages = [];
 function prepareImage() {
-  readyImage = null;
-  var m = current; if (!m || !hasDiagram(m)) return;
-  diagramPng(m.diagram).then(function (f) { if (current === m) readyImage = f; }).catch(function (e) { console.warn("画像を作れませんでした", e); });
+  readyImages = [];
+  var m = current; if (!m) return;
+  var jobs = [];
+  if (hasDiagram(m)) jobs.push(diagramPng(m.diagram));
+  if (hasHand(m)) jobs.push(handPng(m.hand));
+  if (!jobs.length) return;
+  Promise.all(jobs).then(function (fs) { if (current === m) readyImages = fs; }).catch(function (e) { console.warn("画像を作れませんでした", e); });
+}
+function handPng(h) {
+  var xs = [], ys = [];
+  h.strokes.forEach(function (s) { for (var i = 0; i < s.length; i += 2) { xs.push(s[i]); ys.push(s[i + 1]); } });
+  var pad = 24, minX = Math.min.apply(null, xs) - pad, minY = Math.min.apply(null, ys) - pad;
+  var w = Math.ceil(Math.max.apply(null, xs) + pad - minX), h2 = Math.ceil(Math.max.apply(null, ys) + pad - minY);
+  var scale = 2, c = document.createElement("canvas"); c.width = w * scale; c.height = h2 * scale;
+  var x = c.getContext("2d"); x.scale(scale, scale);
+  x.fillStyle = "#fbfbf7"; x.fillRect(0, 0, w, h2);
+  x.strokeStyle = PEN.color; x.lineWidth = PEN.width; x.lineCap = "round"; x.lineJoin = "round";
+  h.strokes.forEach(function (s) {
+    x.beginPath(); x.moveTo(s[0] - minX, s[1] - minY);
+    for (var i = 2; i < s.length; i += 2) x.lineTo(s[i] - minX, s[i + 1] - minY);
+    if (s.length === 2) x.lineTo(s[0] - minX + .1, s[1] - minY);
+    x.stroke();
+  });
+  return new Promise(function (resolve, reject) {
+    c.toBlob(function (b) { b ? resolve(new File([b], "hand.png", { type:"image/png" })) : reject(new Error("toBlob")); }, "image/png");
+  });
 }
 function diagramPng(d) {
   var xs = [], ys = [];
@@ -444,19 +568,19 @@ function diagramPng(d) {
     img.src = src;
   });
 }
-function sendToClaude() {
+function shareMemo() {
   var m = current;
   if (isEmpty(m)) { openMemo(m); toast("送るものがありません"); return; }
   var text = buildText(m);
   var data = { text:text };
-  if (readyImage && navigator.canShare && navigator.canShare({ files:[readyImage] })) data.files = [readyImage];
+  if (readyImages.length && navigator.canShare && navigator.canShare({ files:readyImages })) data.files = readyImages;
   if (navigator.share) {
     navigator.share(data).catch(function (e) { if (e.name !== "AbortError") { console.warn(e); copyText(text); } });
   } else copyText(text);
   if (document.querySelector(".screen.show").id !== "memoScreen") openMemo(m);
 }
 function copyText(text) {
-  if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { toast("文字をコピーしました。Claude アプリに貼り付けてください"); }, function () { toast("送れませんでした"); });
+  if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { toast("文字をコピーしました。貼り付けて使ってください"); }, function () { toast("送れませんでした"); });
   else toast("送れませんでした");
 }
 

@@ -1,6 +1,6 @@
 // 電波がなくても開けるようにする仕組み
 // 電波があるときは最新のファイルを取りに行き、取れないときは iPhone の中にしまったものを使う
-const CACHE = "flow-memo-v4";
+const CACHE = "flow-memo-v5";
 const FILES = ["./", "index.html", "manifest.webmanifest", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png"];
 
 self.addEventListener("install", function (event) {
