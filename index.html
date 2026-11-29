@@ -410,10 +410,27 @@ $("canvas").addEventListener("pointercancel", pointerEnd);
 // ---------- 手書き ----------
 var hand = null, handUndo = [], handTool = "pen", stroke = null, erasing = null;
 var PEN = { color:"#1f2a44", width:3 };
+// 線をなめらかにする: となりの点の真ん中を通り、点そのものは曲がり具合の目安にする（2次ベジェ曲線）
+// 画面（SVG）と共有の画像（canvas）で同じ形になるよう、両方ここを通す
+function smoothStroke(pts, ctx) {
+  var n = pts.length / 2;
+  ctx.moveTo(pts[0], pts[1]);
+  if (n === 1) { ctx.lineTo(pts[0] + .1, pts[1]); return; }   // 点だけでも見えるように
+  if (n === 2) { ctx.lineTo(pts[2], pts[3]); return; }
+  for (var i = 1; i < n - 1; i++) {
+    var x = pts[i * 2], y = pts[i * 2 + 1];
+    ctx.quadraticCurveTo(x, y, (x + pts[i * 2 + 2]) / 2, (y + pts[i * 2 + 3]) / 2);
+  }
+  ctx.lineTo(pts[n * 2 - 2], pts[n * 2 - 1]);
+}
 function strokePath(pts) {
-  var d = "M" + pts[0] + " " + pts[1];
-  for (var i = 2; i < pts.length; i += 2) d += " L" + pts[i] + " " + pts[i + 1];
-  if (pts.length === 2) d += " L" + pts[0] + " " + pts[1];   // 点だけでも見えるように
+  var d = "";
+  var r = function (v) { return Math.round(v * 10) / 10; };
+  smoothStroke(pts, {
+    moveTo: function (x, y) { d += "M" + r(x) + " " + r(y); },
+    lineTo: function (x, y) { d += " L" + r(x) + " " + r(y); },
+    quadraticCurveTo: function (cx, cy, x, y) { d += " Q" + r(cx) + " " + r(cy) + " " + r(x) + " " + r(y); }
+  });
   return d;
 }
 function addStrokeEl(svg, pts) {
@@ -531,12 +548,8 @@ function handPng(h) {
   var x = c.getContext("2d"); x.scale(scale, scale);
   x.fillStyle = "#fbfbf7"; x.fillRect(0, 0, w, h2);
   x.strokeStyle = PEN.color; x.lineWidth = PEN.width; x.lineCap = "round"; x.lineJoin = "round";
-  h.strokes.forEach(function (s) {
-    x.beginPath(); x.moveTo(s[0] - minX, s[1] - minY);
-    for (var i = 2; i < s.length; i += 2) x.lineTo(s[i] - minX, s[i + 1] - minY);
-    if (s.length === 2) x.lineTo(s[0] - minX + .1, s[1] - minY);
-    x.stroke();
-  });
+  x.translate(-minX, -minY);
+  h.strokes.forEach(function (s) { x.beginPath(); smoothStroke(s, x); x.stroke(); });
   return new Promise(function (resolve, reject) {
     c.toBlob(function (b) { b ? resolve(new File([b], "hand.png", { type:"image/png" })) : reject(new Error("toBlob")); }, "image/png");
   });
